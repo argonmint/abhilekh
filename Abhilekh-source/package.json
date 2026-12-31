@@ -1,0 +1,56 @@
+{
+  "name": "abhilekh",
+  "version": "1.0.0",
+  "description": "Offline Excel file register, search, audit and sticker studio",
+  "main": "dist/main.js",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "start": "npm run build && electron .",
+    "test": "node scripts/test.mjs",
+    "typecheck": "tsc -p .",
+    "dist": "npm run build && electron-builder --win portable --x64"
+  },
+  "keywords": [],
+  "author": "Abhishek Shah",
+  "license": "UNLICENSED",
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.1.2",
+    "fflate": "^0.8.4",
+    "nepali-date-converter": "^3.4.2",
+    "preact": "^11.3.0",
+    "qrcode-generator": "^2.0.4"
+  },
+  "productName": "Abhilekh",
+  "private": true,
+  "build": {
+    "appId": "np.edu.tu.abhilekh",
+    "productName": "Abhilekh",
+    "files": [
+      "dist/**",
+      "package.json",
+      "!node_modules/**"
+    ],
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "win": {
+      "icon": "build/icon.ico",
+      "target": [
+        "portable"
+      ],
+      "signAndEditExecutable": false
+    },
+    "portable": {
+      "artifactName": "Abhilekh-${version}-portable.exe"
+    },
+    "electronLanguages": [
+      "en-US",
+      "ne"
+    ]
+  }
+}

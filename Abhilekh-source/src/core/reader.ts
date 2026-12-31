@@ -76,6 +76,14 @@ function styles(p: Parts): Style[] {
   }
   return out;
 }
+export const dateToSerial = (iso: string, date1904 = false): number | null => {
+  const m = /^(\d{4})-(\d\d)-(\d\d)$/.exec(iso);
+  if (!m) return null;
+  const t = Date.UTC(+m[1], +m[2] - 1, +m[3]);
+  // Rejects impossible dates (Bikram Sambat day 32 stays as text).
+  if (new Date(t).toISOString().slice(0, 10) !== iso) return null;
+  return t / 86400000 + 25569 - (date1904 ? 1462 : 0);
+};
 export function serialToDate(n: number, date1904 = false): string {
   const d = new Date(Math.round((n + (date1904 ? 1462 : 0) - 25569) * 86400) * 1000);
   return Number.isNaN(d.getTime()) ? String(n) : d.toISOString().slice(0, 10);

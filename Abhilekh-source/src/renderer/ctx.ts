@@ -4,7 +4,7 @@ import type { Index } from '../core/search';
 import type { Stats } from '../core/analyze';
 import type { Opened } from './api';
 
-export interface FileSettings { main?: string; headers?: Record<string, number>; roles?: Record<string, Record<number, Role>> }
+export interface FileSettings { main?: string; headers?: Record<string, number>; roles?: Record<string, Record<number, Role>>; hidden?: number[] }
 export type View = 'home' | 'dashboard' | 'records' | 'cabinets' | 'followup' | 'audit' | 'stickers' | 'sheets' | 'settings';
 export interface Filter { query?: string; status?: string; cabinet?: string; rows?: number[] }
 /** Everything derived from the open workbook. Views only read from here. */
@@ -16,4 +16,6 @@ export interface Actions {
   stickers(rows: number[]): void;
   toast(message: string, bad?: boolean): void;
   configure(patch: FileSettings): void;
+  /** Stores a preference for this file without re-reading it. */
+  remember(patch: FileSettings): void;
 }

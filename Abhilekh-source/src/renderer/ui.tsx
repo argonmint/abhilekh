@@ -1,32 +1,72 @@
 import { h, render, type ComponentChildren } from 'preact';
-import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { api } from './api';
 import { t } from './i18n';
+import { Icon } from './icons';
 
-export function Modal({ title, children, onClose, wide }: { title: string; children: ComponentChildren; onClose: () => void; wide?: boolean }) {
-  useEffect(() => { const k = (e: KeyboardEvent) => e.key === 'Escape' && onClose(); addEventListener('keydown', k); return () => removeEventListener('keydown', k); });
-  return <div class="overlay" onMouseDown={e => e.target === e.currentTarget && onClose()}>
-    <div class={wide ? 'modal wide' : 'modal'} role="dialog" aria-label={title}><header><h3>{title}</h3><button class="icon" onClick={onClose}>✕</button></header>{children}</div>
+/** `drawer` slides in from the right. Only the topmost dialog answers Escape. */
+export function Modal({ title, children, onClose, drawer }: { title: string; children: ComponentChildren; onClose: () => void; drawer?: boolean }) {
+  const box = useRef<HTMLDivElement>(null), close = useRef(onClose);
+  close.current = onClose;
+  // Attached before paint, so an immediate Escape is never lost.
+  useLayoutEffect(() => {
+    const before = document.activeElement as HTMLElement | null;
+    box.current?.focus();
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape' && [...document.querySelectorAll('[role=dialog]')].at(-1) === box.current) close.current(); };
+    addEventListener('keydown', key);
+    return () => { removeEventListener('keydown', key); before?.focus(); };
+  }, []);
+  return <div class={drawer ? 'overlay side' : 'overlay'} onMouseDown={e => e.target === e.currentTarget && onClose()}>
+    <div ref={box} tabIndex={-1} class={drawer ? 'modal drawer' : 'modal'} role="dialog" aria-modal="true" aria-label={title}>
+      <header><h3>{title}</h3><button class="icon" aria-label="Close" onClick={onClose}><Icon name="close" /></button></header>{children}</div>
   </div>;
 }
-export interface Col<T> { key: string; title: string; width: number; get: (row: T) => string; align?: 'right'; render?: (row: T) => ComponentChildren }
+/** Marks the searched words inside a cell. */
+export function highlight(text: string, query?: string): ComponentChildren {
+  const words = query?.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words?.length) return text;
+  const re = new RegExp(`(${words.map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`, 'gi');
+  return text.split(re).map((part, i) => (i % 2 ? <mark>{part}</mark> : part));
+}
+export function useDebounced<T>(value: T, ms: number): T {
+  const [late, setLate] = useState(value);
+  useEffect(() => { const id = setTimeout(() => setLate(value), ms); return () => clearTimeout(id); }, [value, ms]);
+  return late;
+}
+export interface Col<T> { key: string; title: string; width: number; get: (row: T) => string; align?: 'right'; render?: (row: T, query?: string) => ComponentChildren }
 const ROW = 36;
 /** Only the visible rows exist in the DOM, so tens of thousands of records stay smooth. */
-export function VirtualTable<T>({ rows, cols, onRow, sortable = true }: { rows: T[]; cols: Col<T>[]; onRow?: (r: T, col: string) => void; sortable?: boolean }) {
+export function VirtualTable<T>({ rows, cols, onRow, sortable = true, query }: { rows: T[]; cols: Col<T>[]; onRow?: (r: T, col: string) => void; sortable?: boolean; query?: string }) {
+  const [active, setActive] = useState(-1);
   const [top, setTop] = useState(0), [height, setHeight] = useState(600), [sort, setSort] = useState<{ key: string; dir: 1 | -1 } | null>(null);
   const box = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => { const o = new ResizeObserver(e => setHeight(e[0].contentRect.height)); o.observe(box.current!); return () => o.disconnect(); }, []);
-  useEffect(() => { if (box.current) box.current.scrollTop = 0; }, [rows.length]);
+  useEffect(() => { if (box.current) box.current.scrollTop = 0; setActive(-1); }, [rows.length, query]);
   const col = sort && cols.find(c => c.key === sort.key);
-  const data = col ? [...rows].sort((a, b) => sort!.dir * col.get(a).localeCompare(col.get(b), undefined, { numeric: true })) : rows;
+  // Sorting is redone only when the rows or the order change, never while scrolling.
+  const data = useMemo(() => {
+    if (!col) return rows;
+    const collator = new Intl.Collator(undefined, { numeric: true });
+    return [...rows].sort((a, b) => sort!.dir * collator.compare(col.get(a), col.get(b)));
+  }, [rows, sort?.key, sort?.dir, cols]);
+  const move = (e: KeyboardEvent) => {
+    if (e.key === 'Enter' && data[active] !== undefined) return onRow?.(data[active], cols[0].key);
+    const step = { ArrowDown: 1, ArrowUp: -1, PageDown: 10, PageUp: -10 }[e.key];
+    if (!step) return;
+    e.preventDefault();
+    const next = Math.max(0, Math.min(data.length - 1, active + step)), el = box.current!;
+    setActive(next);
+    if (next * ROW < el.scrollTop) el.scrollTop = next * ROW;
+    else if ((next + 2) * ROW > el.scrollTop + el.clientHeight) el.scrollTop = (next + 2) * ROW - el.clientHeight;
+  };
   const from = Math.max(0, Math.floor(top / ROW) - 8), to = Math.min(data.length, Math.ceil((top + height) / ROW) + 8);
   const grid = cols.map(c => `minmax(${c.width}px, ${c.width}fr)`).join(' '), min = cols.reduce((n, c) => n + c.width, 0);
-  return <div class="vt" ref={box} onScroll={e => setTop(e.currentTarget.scrollTop)}>
+  return <div class="vt" ref={box} tabIndex={0} onKeyDown={move} onScroll={e => setTop(e.currentTarget.scrollTop)}>
     <div class="vt-head" style={{ gridTemplateColumns: grid, minWidth: `${min}px` }}>{cols.map(c =>
       <div class={c.align ?? ''} onClick={() => sortable && setSort(s => s?.key === c.key ? (s.dir === 1 ? { key: c.key, dir: -1 } : null) : { key: c.key, dir: 1 })}>{c.title}{sort?.key === c.key ? (sort.dir === 1 ? ' ▲' : ' ▼') : ''}</div>)}</div>
     <div style={{ height: `${data.length * ROW}px`, position: 'relative', minWidth: `${min}px` }}>
-      {data.slice(from, to).map((r, i) => <div class="vt-row" style={{ top: `${(from + i) * ROW}px`, gridTemplateColumns: grid }}>
-        {cols.map(c => <div class={c.align ?? ''} title={c.get(r)} onClick={() => onRow?.(r, c.key)}>{c.render ? c.render(r) : c.get(r)}</div>)}</div>)}
+      {data.slice(from, to).map((r, i) => <div class={from + i === active ? 'vt-row active' : 'vt-row'} style={{ top: `${(from + i) * ROW}px`, gridTemplateColumns: grid }}>
+        {cols.map(c => <div class={c.align ?? ''} title={c.get(r)} onClick={() => { setActive(from + i); onRow?.(r, c.key); }}>{c.render ? c.render(r, query) : highlight(c.get(r), query)}</div>)}</div>)}
     </div>
     {!data.length && <p class="empty">Nothing to show.</p>}
   </div>;

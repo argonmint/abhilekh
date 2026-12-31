@@ -4,7 +4,8 @@ import qrcode from 'qrcode-generator';
 import type { Rec } from '../../core/types';
 import { colOf, get } from '../../core/analyze';
 import { asciiDigits } from '../../core/nepali';
-import { printDocument } from '../ui';
+import { printDocument, useDebounced } from '../ui';
+import { Icon } from '../icons';
 import type { Actions, Model } from '../ctx';
 import { api } from '../api';
 import { t } from '../i18n';
@@ -74,10 +75,23 @@ export function StickerStudio({ m, a, rows }: { m: Model; a: Actions; rows: numb
   const nextNo = useMemo(() => String(T.records.reduce((n, r) => Math.max(n, Number(asciiDigits(get(T, r, 'fileNo'))) || 0), 0) + 1), [T]);
   const [fresh, setFresh] = useState<Data>({ fileNo: nextNo, cabinet: cab, name: '', id: '', office: '' });
   useEffect(() => { api.store().then(s => s.settings.design && setDesign({ ...DEFAULT, ...s.settings.design })); }, []);
-  const change = (patch: Partial<Design>) => setDesign(d => { const next = { ...d, ...patch }; void api.settings({ design: next }); return next; });
+  // After a file is added, move on to the next number so it cannot be added twice.
+  useEffect(() => setFresh(f => (T.records.some(r => get(T, r, 'fileNo') === f.fileNo) ? { ...f, fileNo: nextNo, name: '', id: '', office: '' } : f)), [nextNo]);
+  const wrap = useRef<HTMLDivElement>(null);
+  const [room, setRoom] = useState(600);
+  useLayoutEffect(() => { const o = new ResizeObserver(e => setRoom(e[0].contentRect.width)); o.observe(wrap.current!); return () => o.disconnect(); }, []);
+  const change = (patch: Partial<Design>) => setDesign(d => ({ ...d, ...patch }));
+  // Saved once typing pauses, not on every keystroke.
+  const settled = useDebounced(design, 500);
+  useEffect(() => { if (settled !== DEFAULT) void api.settings({ design: settled }); }, [settled]);
   const L = design.layout;
   const fields = [['fileNo', 'File No.'], ['cabinet', 'Cabinet'], ['name', 'Name'], ['id', 'ID No.'], ['office', 'Office'], ['post', 'Post'], ['subject', 'Subject'], ['status', 'Status']];
   const toData = (r: Rec): Data => Object.fromEntries(fields.map(([f]) => [f, get(T, r, f as never)]));
+  const zoom = Math.min(1.4, room / (L.pageW * 3.7795));
+  const overflow = L.left + L.cols * L.w + (L.cols - 1) * L.gapX > L.pageW + 0.5 || L.top + L.rows * L.h + (L.rows - 1) * L.gapY > L.pageH + 0.5;
+  const wanted = source === 'range' ? parseRanges(range) : null;
+  const known = new Set(T.records.map(r => asciiDigits(get(T, r, 'fileNo'))));
+  const missing = wanted ? [...wanted].filter(n => !known.has(n)) : [];
   const picked: Data[] = source === 'new' ? [fresh]
     : T.records.filter(source === 'all' ? () => true : source === 'cabinet' ? r => get(T, r, 'cabinet') === cab : source === 'selected' ? r => rows.includes(r.row)
       : (set => (r: Rec) => set.has(asciiDigits(get(T, r, 'fileNo'))))(parseRanges(range))).map(toData);
@@ -100,7 +114,7 @@ export function StickerStudio({ m, a, rows }: { m: Model; a: Actions; rows: numb
         {source === 'range' && <input value={range} placeholder="e.g. 1-24, 30" onInput={e => setRange(e.currentTarget.value)} />}
         {source === 'cabinet' && <select value={cab} onChange={e => setCab(e.currentTarget.value)}>{m.stats.byCabinet.map(([c]) => <option>{c}</option>)}</select>}
         {source === 'new' && <div class="form">{fields.slice(0, 5).map(([f, label]) => <label>{label}<input value={fresh[f]} onInput={e => setFresh({ ...fresh, [f]: e.currentTarget.value })} /></label>)}
-          <button class="full" onClick={addToExcel} disabled={!fresh.fileNo}>＋ Also add this file to Excel</button></div>}
+          <button class="full" onClick={addToExcel} disabled={!fresh.fileNo}>Also add this file to Excel</button></div>}
       </div>
       <div class="card"><h3>2 · What the sticker says</h3>
         <div class="chips">{Object.entries(PRESETS).map(([n, lines]) => <button class="chip" onClick={() => change({ lines })}>{n}</button>)}</div>
@@ -126,8 +140,10 @@ export function StickerStudio({ m, a, rows }: { m: Model; a: Actions; rows: numb
     </div>
     <div class="preview">
       <div class="toolbar"><b>{items.length} sticker(s) · {Math.ceil((items.length + skip % (L.cols * L.rows)) / (L.cols * L.rows)) || 0} page(s)</b><span class="spacer" />
-        <button disabled={!items.length} onClick={() => run('pdf')}>{t('Save PDF')}</button><button class="primary" disabled={!items.length} onClick={() => run('print')}>🖨 {t('Print')}</button></div>
-      <div class="paper-wrap" ref={preview}><Pages d={design} items={items.slice(0, L.cols * L.rows * 3 - skip % (L.cols * L.rows))} skip={skip} /></div>
+        <button disabled={!items.length || overflow} onClick={() => run('pdf')}>{t('Save PDF')}</button><button class="primary" disabled={!items.length || overflow} onClick={() => run('print')}><Icon name="print" />{t('Print')}</button></div>
+      {overflow && <div class="warn">These labels are larger than the paper. Reduce the size, rows or columns.</div>}
+      {missing.length > 0 && <div class="warn">No file with number: {missing.slice(0, 12).join(', ')}{missing.length > 12 ? ` and ${missing.length - 12} more` : ''}</div>}
+      <div class="paper-wrap" ref={wrap}><div ref={preview} style={{ zoom }}><Pages d={design} items={items.slice(0, L.cols * L.rows * 3 - skip % (L.cols * L.rows))} skip={skip} /></div></div>
       <small class="hint">Preview shows up to 3 pages. Print at 100% / “Actual size”.</small>
     </div>
   </section>;

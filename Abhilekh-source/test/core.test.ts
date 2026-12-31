@@ -8,6 +8,10 @@ import { audit, stats } from '../src/core/analyze';
 import { buildIndex, search } from '../src/core/search';
 import { preetiToUnicode } from '../src/core/preeti';
 import { parseAmount, parseDate } from '../src/core/nepali';
+import { readWorkbook, saveWorkbook, undoSave } from '../src/main/files';
+import { promises as fs } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 
 const c = (ref: string, v: string | number, s = 0) => typeof v === 'number' ? `<c r="${ref}" s="${s}"><v>${v}</v></c>` : `<c r="${ref}" s="${s}" t="inlineStr"><is><t>${v}</t></is></c>`;
 function fixture(): Uint8Array {
@@ -68,4 +72,59 @@ test('text helpers', () => {
   assert.equal(parseAmount('1,96,75,100.07'), 19675100.07);
   assert.equal(parseAmount('12 / 13'), null);
   assert.equal(readCsv(strToU8('a,b\n"x,y",2\n')).sheets[0].rows.get(2)![0].text, 'x,y');
+});
+
+/** A workbook with the awkward features that once caused trouble. */
+function tricky(rows?: string): Uint8Array {
+  const data = rows ?? `<row r="1">${c('A1', 'File No')}${c('B1', 'Name')}${c('C1', 'Paid Amount')}${c('D1', 'Permanent Date')}</row>` +
+    `<row r="2">${c('A2', '007')}${c('B2', 'g]kfn', 1)}${c('C2', 100)}${c('D2', 45000, 2)}</row>` +
+    `<row r="3">${c('A3', 'x')}${c('B3', 'Y')}${c('C3', 50)}</row>` +
+    `<row r="4">${c('B4', 'Total')}<c r="C4"><f>SUM(C2:C3)</f><v>150</v></c></row>`;
+  const files = {
+    'xl/workbook.xml': '<workbook xmlns:r="r"><sheets><sheet name="S" sheetId="1" r:id="rId1"/></sheets></workbook>',
+    'xl/_rels/workbook.xml.rels': '<Relationships><Relationship Id="rId1" Type="x/worksheet" Target="worksheets/sheet1.xml"/></Relationships>',
+    'xl/styles.xml': '<styleSheet><fonts><font><name val="Arial"/></font><font><name val="Preeti"/></font></fonts><cellXfs><xf numFmtId="0"/><xf numFmtId="0" fontId="1"/><xf numFmtId="14"/></cellXfs></styleSheet>',
+    'xl/worksheets/sheet1.xml': `<worksheet><sheetData>${data}</sheetData><mergeCells><mergeCell ref="A3:B3"/></mergeCells></worksheet>`,
+  };
+  return zipSync(Object.fromEntries(Object.entries(files).map(([k, v]) => [k, strToU8(v)])));
+}
+const sheetXml = (b: Uint8Array) => strFromU8(unzipSync(b)['xl/worksheets/sheet1.xml']);
+const set = (row: number, col: number, value: string) => applyChanges(tricky(), [{ sheet: 'S', row, col, value }]).bytes;
+
+test('total rows are not records', () => {
+  const t = load(tricky());
+  assert.equal(t.records.length, 2);
+  assert.equal(stats(t).paid, 150);
+  assert.deepEqual(t.totals, [4]);
+  assert.throws(() => applyChanges(tricky(), [], { sheet: 'S', headerRow: 1, values: [{ col: 0, value: '9' }] }), /Total row/);
+});
+test('cell types survive editing', () => {
+  assert.match(sheetXml(set(2, 0, '012')), /r="A2"[^>]*t="inlineStr"/);
+  assert.match(sheetXml(set(2, 3, '2023-05-01')), /<c r="D2" s="2"><v>45047<\/v>/);
+  assert.match(sheetXml(set(2, 3, '2080-02-32')), /r="D2"[^>]*t="inlineStr"/);
+});
+test('unsafe targets are refused', () => {
+  assert.throws(() => set(2, 1, 'Paid'), /Preeti/);
+  assert.throws(() => set(3, 1, 'lost'), /merged/);
+  assert.equal(load(tricky()).records[0].locks[1], 'legacy');
+  assert.throws(() => applyChanges(tricky(`<row>${c('A1', 'Name')}</row><row>${c('A2', 'b')}</row>`), [{ sheet: 'S', row: 2, col: 0, value: 'c' }]), /without numbers/);
+});
+test('save keeps a backup, undo works in steps and never erases outside edits', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'abh-'));
+  const file = path.join(dir, 'book.xlsx');
+  await fs.writeFile(file, fixture());
+  await fs.mkdir(path.join(dir, 'Abhilekh Backups'));
+  await fs.writeFile(path.join(dir, 'Abhilekh Backups', 'book.old.xlsx'), 'keep me');
+  const value = async () => load(new Uint8Array(await fs.readFile(file))).records[0].cells[3];
+  const edit = (v: string, mtime: number) => saveWorkbook(file, [{ sheet: 'Files & Cabinets', row: 2, col: 3, value: v }], undefined, mtime);
+  const first = await edit('B', (await readWorkbook(file)).mtime);
+  await edit('C', first.mtime);
+  await assert.rejects(edit('D', first.mtime - 5000), /changed by another/);
+  await undoSave(file); assert.equal(await value(), 'B');
+  await undoSave(file); assert.equal(await value(), 'Cabin-01');
+  await edit('E', (await readWorkbook(file)).mtime);
+  await fs.utimes(file, new Date(), new Date(Date.now() + 60000));
+  await assert.rejects(undoSave(file), /edited after/);
+  assert.ok((await fs.readdir(path.join(dir, 'Abhilekh Backups'))).includes('book.old.xlsx'));
+  await fs.rm(dir, { recursive: true });
 });

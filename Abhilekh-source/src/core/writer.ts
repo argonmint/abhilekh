@@ -2,23 +2,28 @@
  * Surgical XLSX writer: only the edited cells are rewritten inside the sheet XML.
  * Styles, charts, validations, other sheets and every other part stay byte-for-byte unchanged.
  */
-import type { Edit } from './types';
+import type { Cell, Edit } from './types';
 import { attr, colIndex, colName, encode } from './xml';
 import { openZip, pack, put, relsPath, text, type Parts } from './zip';
-import { readXlsx, relations, sheetList } from './reader';
+import { dateToSerial, readXlsx, relations, sheetList } from './reader';
+import { isTotalRow } from './detect';
 
 const P = '(?:[\\w.-]+:)?';
 const ATTRS = `(?:[^<>"'/]|/(?!>)|"[^"]*"|'[^']*')*`;
 const element = (name: string) => new RegExp(`<(${P})${name}(?=[\\s/>])${ATTRS}(?:/>|>[\\s\\S]*?</${P}${name}>)`, 'g');
 const NUMERIC = /^-?(0|[1-9]\d{0,14})(\.\d+)?$/; // leading zeros (IDs) stay text
 
-function cellXml(prefix: string, ref: string, style: string | undefined, value: string): string {
+/** Keeps a column's existing type: text stays text ("007"), numbers and dates stay numbers. */
+type Kind = 'auto' | 'text' | 'date' | 'date1904';
+const kindOf = (c: Cell | undefined, d1904: boolean): Kind => c?.isDate ? (d1904 ? 'date1904' : 'date') : typeof c?.v === 'string' && c.v !== '' ? 'text' : 'auto';
+function cellXml(prefix: string, ref: string, style: string | undefined, value: string, kind: Kind): string {
   const s = style ? ` s="${style}"` : '', p = prefix;
   if (value === '') return `<${p}c r="${ref}"${s}/>`;
-  if (NUMERIC.test(value)) return `<${p}c r="${ref}"${s}><${p}v>${value}</${p}v></${p}c>`;
+  if (kind === 'date' || kind === 'date1904') { const n = dateToSerial(value, kind === 'date1904'); if (n !== null) value = String(n); }
+  if (kind !== 'text' && NUMERIC.test(value)) return `<${p}c r="${ref}"${s}><${p}v>${value}</${p}v></${p}c>`;
   return `<${p}c r="${ref}"${s} t="inlineStr"><${p}is><${p}t xml:space="preserve">${encode(value)}</${p}t></${p}is></${p}c>`;
 }
-function setCell(rowXml: string, prefix: string, rowNo: number, col: number, value: string, styleIfNew?: string): string {
+function setCell(rowXml: string, prefix: string, rowNo: number, col: number, value: string, kind: Kind, styleIfNew?: string): string {
   const ref = colName(col) + rowNo;
   if (rowXml.endsWith('/>')) rowXml = `${rowXml.slice(0, -2)}></${prefix}row>`;
   const re = element('c');
@@ -30,14 +35,28 @@ function setCell(rowXml: string, prefix: string, rowNo: number, col: number, val
     const c = colIndex(r);
     if (c === col) {
       if (new RegExp(`<${P}f[\\s>/]`).test(m[0])) throw new Error(`${ref} contains a formula. It is protected from editing.`);
-      return rowXml.slice(0, m.index) + cellXml(prefix, ref, attr(open, 's'), value) + rowXml.slice(m.index + m[0].length);
+      return rowXml.slice(0, m.index) + cellXml(prefix, ref, attr(open, 's'), value, kind) + rowXml.slice(m.index + m[0].length);
     }
     if (c > col) { insertAt = m.index; break; }
   }
   if (insertAt < 0) insertAt = rowXml.lastIndexOf('</');
-  return rowXml.slice(0, insertAt) + cellXml(prefix, ref, styleIfNew, value) + rowXml.slice(insertAt);
+  return rowXml.slice(0, insertAt) + cellXml(prefix, ref, styleIfNew, value, kind) + rowXml.slice(insertAt);
 }
-function patchSheet(xml: string, edits: Edit[], styleRow?: number): string {
+/** Cells that would silently swallow or break data: hidden parts of merged areas and array formulas. */
+function assertWritable(xml: string, edits: Edit[]) {
+  const areas: { ref: string; keepFirst: boolean }[] = [];
+  for (const m of xml.matchAll(new RegExp(`<${P}mergeCell\\b[^>]*?\\sref="([^"]+)"`, 'g'))) areas.push({ ref: m[1], keepFirst: true });
+  for (const m of xml.matchAll(new RegExp(`<${P}f\\b[^>]*?\\st="(?:array|dataTable)"[^>]*>`, 'g'))) { const ref = attr(m[0], 'ref'); if (ref) areas.push({ ref, keepFirst: false }); }
+  for (const { ref, keepFirst } of areas) {
+    const [a, b = a] = ref.split(':'), r1 = Number(/\d+/.exec(a)), r2 = Number(/\d+/.exec(b)), c1 = colIndex(a), c2 = colIndex(b);
+    for (const e of edits) {
+      if (e.row < r1 || e.row > r2 || e.col < c1 || e.col > c2 || (keepFirst && e.row === r1 && e.col === c1)) continue;
+      throw new Error(`${colName(e.col)}${e.row} is part of ${keepFirst ? 'a merged area' : 'an array formula'} (${ref}). Edit it in Excel.`);
+    }
+  }
+}
+function patchSheet(xml: string, edits: Edit[], kinds: (e: Edit) => Kind, styleRow?: number, skipStyle = new Set<number>()): string {
+  assertWritable(xml, edits);
   const data = new RegExp(`<(${P})sheetData(?:\\s*/>|[\\s>])`).exec(xml);
   if (!data) throw new Error('Sheet data not found.');
   const prefix = data[1];
@@ -50,18 +69,20 @@ function patchSheet(xml: string, edits: Edit[], styleRow?: number): string {
   const re = element('row');
   let m: RegExpExecArray | null;
   while ((m = re.exec(xml))) rows.push({ n: Number(attr(m[0].slice(0, m[0].indexOf('>') + 1), 'r')), start: m.index, end: m.index + m[0].length });
+  if (rows.some(r => !r.n)) throw new Error('This sheet stores rows without numbers; open and re-save it in Excel first.');
 
   const styles = new Map<number, string>();
   const model = rows.find(r => r.n === styleRow);
   if (model) for (const c of xml.slice(model.start, model.end).match(element('c')) ?? []) {
     const open = c.slice(0, c.indexOf('>') + 1), s = attr(open, 's');
-    if (s) styles.set(colIndex(attr(open, 'r') ?? ''), s);
+    const at = colIndex(attr(open, 'r') ?? '');
+    if (s && !skipStyle.has(at)) styles.set(at, s);
   }
   for (const n of [...byRow.keys()].sort((a, b) => b - a)) {
     const hit = rows.find(r => r.n === n);
     let rowXml = hit ? xml.slice(hit.start, hit.end) : `<${prefix}row r="${n}"></${prefix}row>`;
     rowXml = rowXml.replace(/\sspans="[^"]*"/, '');
-    for (const e of byRow.get(n)!) rowXml = setCell(rowXml, prefix, n, e.col, e.value, styles.get(e.col));
+    for (const e of byRow.get(n)!) rowXml = setCell(rowXml, prefix, n, e.col, e.value, kinds(e), styles.get(e.col));
     const after = rows.find(r => r.n > n);
     const at = hit ? hit.start : after ? after.start : xml.search(new RegExp(`</${P}sheetData>`));
     xml = xml.slice(0, at) + rowXml + xml.slice(hit ? hit.end : at);
@@ -88,22 +109,28 @@ export interface Append { sheet: string; headerRow: number; values: { col: numbe
 
 export function applyChanges(bytes: Uint8Array, edits: Edit[], append?: Append): { bytes: Uint8Array; newRow?: number } {
   const p = openZip(bytes), sheets = sheetList(p), book = readXlsx(bytes);
+  const d1904 = /date1904\s*=\s*"(1|true)"/.test(text(p, 'xl/workbook.xml'));
+  const cellAt = (sheet: string, row: number, col: number) => book.sheets.find(s => s.name === sheet)?.rows.get(row)?.[col];
   const path = (name: string) => { const s = sheets.find(x => x.name === name); if (!s) throw new Error(`Sheet "${name}" no longer exists.`); return s.path; };
   for (const e of edits) {
+    if (cellAt(e.sheet, e.row, e.col)?.legacy) throw new Error(`${colName(e.col)}${e.row} uses a legacy Nepali font (Preeti). Edit it in Excel.`);
     if (e.expected === undefined) continue;
-    const now = book.sheets.find(s => s.name === e.sheet)?.rows.get(e.row)?.[e.col]?.text ?? '';
+    const now = cellAt(e.sheet, e.row, e.col)?.text ?? '';
     if (now !== e.expected.trim()) throw new Error(`Cell ${colName(e.col)}${e.row} changed in the file since it was opened. Reload and try again.`);
   }
-  for (const name of new Set(edits.map(e => e.sheet))) put(p, path(name), patchSheet(text(p, path(name)), edits.filter(e => e.sheet === name)));
+  for (const name of new Set(edits.map(e => e.sheet))) put(p, path(name), patchSheet(text(p, path(name)), edits.filter(e => e.sheet === name), e => kindOf(cellAt(e.sheet, e.row, e.col), d1904)));
   let newRow: number | undefined;
   if (append) {
     const sheet = book.sheets.find(s => s.name === append.sheet)!, last = sheet.maxRow;
     // Borrow formatting from the last row without a highlight: colours carry meaning (paid, closed, outside).
     const plain = [...sheet.rows].filter(([r, cells]) => r > append.headerRow && !cells.some(c => c?.color)).map(([r]) => r).sort((a, b) => b - a)[0];
+    if (last > append.headerRow && isTotalRow(sheet.rows.get(last) ?? [])) throw new Error('This sheet ends with a Total row. Insert the new record above it in Excel.');
     newRow = Math.max(last, append.headerRow) + 1;
     const cells = append.values.filter(v => v.value !== '').map(v => ({ sheet: append.sheet, row: newRow!, col: v.col, value: v.value }));
     if (!cells.length) throw new Error('Nothing to add.');
-    put(p, path(append.sheet), patchSheet(text(p, path(append.sheet)), cells, plain));
+    const model = plain === undefined ? [] : sheet.rows.get(plain)!;
+    const legacy = new Set(model.flatMap((c, i) => (c?.legacy ? [i] : [])));
+    put(p, path(append.sheet), patchSheet(text(p, path(append.sheet)), cells, e => kindOf(model[e.col], d1904), plain, legacy));
     extendRanges(p, path(append.sheet), newRow, append.headerRow);
   }
   // Ask Excel to recalculate formulas that may depend on the changed cells.

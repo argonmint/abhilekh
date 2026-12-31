@@ -15,7 +15,7 @@ export function Home({ lang, recent, onOpen, onRecent, onForget, busy }: { lang:
     <div class="hero"><h1>अभिलेख <span>Abhilekh</span></h1>
       <div class="clock">{now.toLocaleTimeString()}</div>
       <p>{bs}<br />{now.toLocaleDateString(undefined, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}</p>
-      <button class="primary big" onClick={onOpen} disabled={busy}>{busy ? 'Reading…' : '📂 ' + t('Open Excel file')}</button>
+      <button class="primary big" onClick={onOpen} disabled={busy}>{busy ? 'Reading…' : t('Open Excel file')}</button>
       <small>{t('or drag a file anywhere onto this window')} · .xlsx .xlsm .csv</small></div>
     {recent.length > 0 && <div class="card recent"><h3>{t('Recent files')}</h3>{recent.map(r => {
       const parts = r.path.split(/[\\/]/);

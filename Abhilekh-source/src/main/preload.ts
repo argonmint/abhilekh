@@ -8,7 +8,7 @@ const call = async (channel: string, ...args: unknown[]) => {
 contextBridge.exposeInMainWorld('api', {
   openDialog: () => call('open-dialog'),
   openPath: (p: string) => call('open-path', p),
-  openDropped: (f: File) => call('open-path', webUtils.getPathForFile(f)),
+  openDropped: (f: File) => call('open-dropped', webUtils.getPathForFile(f)),
   save: (p: string, edits: unknown, append: unknown, mtime: number) => call('save', p, edits, append, mtime),
   undo: (p: string) => call('undo', p),
   mtime: (p: string) => call('mtime', p),

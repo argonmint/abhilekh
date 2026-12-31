@@ -4,14 +4,15 @@ import { fold, romanize } from './nepali';
 import { colOf } from './analyze';
 
 interface Entry { rec: Rec; blob: string; words: string[]; fileNo: string }
-export interface Index { entries: Entry[] }
+export interface Index { entries: Entry[]; vocabulary: string[] }
 export function buildIndex(t: Table): Index {
   const f = colOf(t, 'fileNo');
-  return { entries: t.records.map(rec => {
+  const entries = t.records.map(rec => {
     const joined = rec.cells.filter(Boolean).join(' ');
     const blob = fold(/[\u0900-\u097F]/.test(joined) ? `${joined} ${romanize(joined)}` : joined);
     return { rec, blob, words: [...new Set(blob.split(/[^\p{L}\p{M}\p{N}@]+/u).filter(Boolean))], fileNo: f === undefined ? '' : fold(rec.cells[f]) };
-  }) };
+  });
+  return { entries, vocabulary: [...new Set(entries.flatMap(e => e.words))] };
 }
 /** Damerau-Levenshtein, abandoned as soon as it exceeds `max`. */
 export function within(a: string, b: string, max: number): boolean {
@@ -38,15 +39,18 @@ export function search(index: Index, query: string): Rec[] {
     const exact = index.entries.filter(e => e.fileNo === q);
     if (exact.length) return exact.map(e => e.rec);
   }
-  const terms = q.split(/\s+/);
+  // Each word of the vocabulary is compared once per term, not once per record it appears in.
+  const terms = q.split(/\s+/).map(term => {
+    const near = new Set<string>();
+    if (term.length >= 4 && !/\d/.test(term)) for (const w of index.vocabulary) if (within(term, w, term.length >= 7 ? 2 : 1)) near.add(w);
+    return { term, near };
+  });
   const hits: { rec: Rec; score: number }[] = [];
   for (const e of index.entries) {
     let score = 0, ok = true;
-    for (const term of terms) {
-      if (e.words.includes(term)) score += 10;
-      else if (e.words.some(w => w.startsWith(term))) score += 7;
-      else if (e.blob.includes(term)) score += 5;
-      else if (term.length >= 4 && !/\d/.test(term) && e.words.some(w => within(term, w, term.length >= 7 ? 2 : 1))) score += 2;
+    for (const { term, near } of terms) {
+      if (e.blob.includes(term)) score += e.words.includes(term) ? 10 : e.words.some(w => w.startsWith(term)) ? 7 : 5;
+      else if (near.size && e.words.some(w => near.has(w))) score += 2;
       else { ok = false; break; }
     }
     if (ok) hits.push({ rec: e.rec, score });

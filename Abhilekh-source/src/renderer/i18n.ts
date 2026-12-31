@@ -5,7 +5,8 @@ const ne: Record<string, string> = {
   'Search name, ID, file no, campus…': 'नाम, सङ्केत, फाइल नं, क्याम्पस खोज्नुहोस्…', 'Add record': 'नयाँ अभिलेख', 'Export CSV': 'CSV निर्यात', Print: 'छाप्नुहोस्', 'Save PDF': 'PDF बचत',
   'Total records': 'कुल अभिलेख', 'Total paid': 'कुल तिरेको', 'Remaining to pay': 'तिर्न बाँकी', 'Data quality': 'तथ्याङ्क गुणस्तर', 'By status': 'अवस्था अनुसार', 'By cabinet': 'क्याबिनेट अनुसार', 'Top dues': 'धेरै बक्यौता', 'Needs attention': 'ध्यान दिनुपर्ने', 'By office': 'कार्यालय अनुसार',
   'All cabinets': 'सबै क्याबिनेट', 'All status': 'सबै अवस्था', records: 'अभिलेख', Save: 'बचत गर्नुहोस्', Cancel: 'रद्द', 'Write to Excel file': 'एक्सेलमा लेख्नुहोस्', 'Please confirm': 'कृपया पुष्टि गर्नुहोस्',
-  'Undo last change': 'अन्तिम परिवर्तन फिर्ता', Reload: 'पुनः लोड', 'Developed by': 'विकासकर्ता', Language: 'भाषा', Theme: 'रूप', Light: 'उज्यालो', Dark: 'अँध्यारो', 'Print stickers': 'स्टिकर छाप्नुहोस्', 'Print index': 'सूची छाप्नुहोस्',
+  'Undo last change': 'अन्तिम परिवर्तन फिर्ता', Reload: 'पुनः लोड', 'Developed by': 'विकासकर्ता', Language: 'भाषा', Theme: 'रूप', Light: 'उज्यालो', 'Same as Windows': 'विन्डोज अनुसार', 'Clear filters': 'फिल्टर हटाउनुहोस्', Columns: 'स्तम्भहरू', selected: 'छानिएका', Undo: 'फिर्ता', 'Quick find': 'छिटो खोज',
+  'You have unsaved changes.': 'बचत नगरिएका परिवर्तन छन्।', Discard: 'त्याग्नुहोस्', 'Keep editing': 'सम्पादन जारी राख्नुहोस्', 'Saved. A backup was kept.': 'बचत भयो। ब्याकअप राखिएको छ।', Dark: 'अँध्यारो', 'Print stickers': 'स्टिकर छाप्नुहोस्', 'Print index': 'सूची छाप्नुहोस्',
 };
 let lang = 'en';
 export const setLang = (l: string) => { lang = l; };

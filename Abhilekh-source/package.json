@@ -1,6 +1,6 @@
 {
   "name": "abhilekh",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Offline Excel file register, search, audit and sticker studio",
   "main": "dist/main.js",
   "scripts": {

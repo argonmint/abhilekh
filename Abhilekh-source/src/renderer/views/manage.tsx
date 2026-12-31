@@ -1,9 +1,10 @@
 import { h } from 'preact';
-import { useMemo, useState } from 'preact/hooks';
+import { useEffect, useMemo, useState } from 'preact/hooks';
 import { amount, colOf, crossCheck, get } from '../../core/analyze';
 import { money } from '../../core/nepali';
 import type { Rec, Role } from '../../core/types';
 import { ROLES } from '../../core/types';
+import { Icon } from '../icons';
 import { A4, ListDocument, VirtualTable, printDocument, toCsv } from '../ui';
 import type { Actions, Model } from '../ctx';
 import { api } from '../api';
@@ -25,7 +26,7 @@ export function Cabinets({ m, a }: { m: Model; a: Actions }) {
     <div class="toolbar"><h3>{sel}</h3><span class="spacer" />
       <button onClick={() => printList(m, a, `Cabinet index – ${sel}`, rows, INDEX, 'print')}>{t('Print index')}</button>
       <button onClick={() => printList(m, a, `Cabinet index – ${sel}`, rows, INDEX, 'pdf')}>{t('Save PDF')}</button>
-      <button class="primary" onClick={() => a.stickers(rows.map(r => r.row))}>🏷 {t('Print stickers')}</button></div>
+      <button class="primary" onClick={() => a.stickers(rows.map(r => r.row))}><Icon name="stickers" />{t('Print stickers')}</button></div>
     <VirtualTable rows={rows} cols={INDEX.filter(r => colOf(m.main, r) !== undefined).map(role => ({ key: role, title: m.main.columns.find(c => c.role === role)!.header, width: role === 'name' ? 300 : 140, get: (r: Rec) => get(m.main, r, role) }))} onRow={r => a.openRecord(m.main, r)} />
   </section>;
 }
@@ -67,19 +68,24 @@ export function Audit({ m, a }: { m: Model; a: Actions }) {
   </section>;
 }
 export function SheetsView({ m, a }: { m: Model; a: Actions }) {
-  const [name, setName] = useState(m.book.sheets[0].name), [cell, setCell] = useState<{ row: number; col: number; text: string; formula: boolean; legacy: boolean } | null>(null), [value, setValue] = useState('');
+  const [name, setName] = useState(m.book.sheets[0].name), [at, setAt] = useState<{ row: number; col: number } | null>(null), [draft, setDraft] = useState<string | null>(null);
   const sheet = m.book.sheets.find(s => s.name === name) ?? m.book.sheets[0];
   const rows = useMemo(() => [...sheet.rows.keys()].sort((x, y) => x - y), [sheet]);
+  // The selected cell is read from the current data, so it stays correct after a save or reload.
+  const found = at ? sheet.rows.get(at.row)?.[at.col] : undefined;
+  const cell = at && { ...at, text: found?.text ?? '', formula: !!found?.formula, legacy: !!found?.legacy };
+  const value = draft ?? cell?.text ?? '';
+  useEffect(() => setDraft(null), [m]);
   const letter = (i: number) => { let s = ''; for (i++; i > 0; i = Math.floor((i - 1) / 26)) s = String.fromCharCode(65 + ((i - 1) % 26)) + s; return s; };
   const cols = [{ key: '#', title: '#', width: 55, get: (r: number) => String(r) }, ...Array.from({ length: Math.min(sheet.maxCol, 80) }, (_, i) => ({ key: String(i), title: letter(i), width: 150, get: (r: number) => sheet.rows.get(r)?.[i]?.text ?? '' }))];
   return <section class="page fill sheets">
-    <aside>{m.book.sheets.map(s => <button class={s.name === sheet.name ? 'on' : ''} onClick={() => { setName(s.name); setCell(null); }}>{s.name}<small>{s.maxRow} rows{s.hidden ? ' · hidden' : ''}</small></button>)}</aside>
+    <aside>{m.book.sheets.map(s => <button class={s.name === sheet.name ? 'on' : ''} onClick={() => { setName(s.name); setAt(null); setDraft(null); }}>{s.name}<small>{s.maxRow} rows{s.hidden ? ' · hidden' : ''}</small></button>)}</aside>
     <div class="sheet-main">
       <div class="toolbar formula"><b>{cell ? letter(cell.col) + cell.row : '—'}</b>
-        <input value={value} disabled={!cell || cell.formula || cell.legacy} placeholder="Click a cell" onInput={e => setValue(e.currentTarget.value)} />
+        <input value={value} disabled={!cell || cell.formula || cell.legacy} placeholder="Click a cell" onInput={e => setDraft(e.currentTarget.value)} />
         <button class="primary" disabled={!cell || value === cell.text || cell.formula || cell.legacy} onClick={() => cell && a.commit([{ sheet: sheet.name, row: cell.row, col: cell.col, value, expected: cell.text }], undefined, [[letter(cell.col) + cell.row, cell.text, value]])}>{t('Save')}</button>
         {cell?.formula && <small>formula – locked</small>}{cell?.legacy && <small>legacy font – shown as Unicode, edit in Excel</small>}</div>
-      <VirtualTable rows={rows} cols={cols} sortable={false} onRow={(r, key) => { if (key === '#') return; const c = sheet.rows.get(r)?.[Number(key)]; setCell({ row: r, col: Number(key), text: c?.text ?? '', formula: !!c?.formula, legacy: !!c?.legacy }); setValue(c?.text ?? ''); }} />
+      <VirtualTable rows={rows} cols={cols} sortable={false} onRow={(r, key) => { if (key === '#') return; setAt({ row: r, col: Number(key) }); setDraft(null); }} />
     </div>
   </section>;
 }
@@ -89,7 +95,7 @@ export function Settings({ m, a, lang, theme, setPref }: { m: Model | null; a: A
   return <section class="page">
     <div class="card"><h3>{t('Settings')}</h3><div class="form">
       <label>{t('Language')}<select value={lang} onChange={e => setPref({ lang: e.currentTarget.value })}><option value="en">English</option><option value="ne">नेपाली</option></select></label>
-      <label>{t('Theme')}<select value={theme} onChange={e => setPref({ theme: e.currentTarget.value })}><option value="light">{t('Light')}</option><option value="dark">{t('Dark')}</option></select></label></div></div>
+      <label>{t('Theme')}<select value={theme} onChange={e => setPref({ theme: e.currentTarget.value })}><option value="system">{t('Same as Windows')}</option><option value="light">{t('Light')}</option><option value="dark">{t('Dark')}</option></select></label></div></div>
     {m && table && <div class="card"><h3>Column mapping</h3><p class="hint">The app guessed what each column means. Correct any wrong guess; it is remembered for this file.</p>
       <div class="form">
         <label>Sheet<select value={sheet} onChange={e => setSheet(e.currentTarget.value)}>{m.tables.map(x => <option>{x.sheet}</option>)}</select></label>

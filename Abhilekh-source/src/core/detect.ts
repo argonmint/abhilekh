@@ -63,26 +63,31 @@ export function detectColumns(sheet: Sheet, headerRow: number, overrides: Record
   }
   return columns;
 }
+const TOTAL = /^\s*((grand|sub)[\s-]*)?total\b|^\s*(कुल\s*)?जम्मा(\s|\/|$)|\/\s*total\s*$/i;
+/** Summary rows ("Total", "जम्मा") must not be counted as records, or every sum doubles. */
+export const isTotalRow = (cells: ({ text: string; formula?: boolean } | undefined)[]) =>
+  cells.some(c => c && c.text.length < 30 && TOTAL.test(c.text));
 export function buildTable(sheet: Sheet, overrides: Record<number, Role> = {}, headerAt?: number): Table {
   const headerRow = headerAt ?? findHeader(sheet);
   const columns = detectColumns(sheet, headerRow, overrides);
   const statusCol = columns.find(c => c.role === 'status')?.index;
   const keyCol = columns.find(c => c.role === 'name')?.index ?? columns.find(c => c.role === 'fileNo')?.index;
-  const records: Rec[] = [];
+  const records: Rec[] = [], totals: number[] = [];
   for (const row of [...sheet.rows.keys()].filter(r => r > headerRow).sort((a, b) => a - b)) {
     const cells = sheet.rows.get(row)!;
+    if (isTotalRow(cells)) { totals.push(row); continue; }
     const filled = columns.filter(c => cells[c.index]?.text).length;
     // Skip empty template rows: a number alone is not a record.
     if (!filled || (filled < 2 && columns.length > 2) || (keyCol !== undefined && !cells[keyCol]?.text && filled < 3)) continue;
-    const text: string[] = [], raw: Rec['raw'] = [], formula: boolean[] = [];
+    const text: string[] = [], locks: Rec['locks'] = [];
     let color: Rec['color'];
     for (let i = 0; i < sheet.maxCol; i++) {
-      text[i] = cells[i]?.text ?? ''; raw[i] = cells[i]?.v ?? null; formula[i] = !!cells[i]?.formula;
+      text[i] = cells[i]?.text ?? ''; locks[i] = cells[i]?.formula ? 'formula' : cells[i]?.legacy ? 'legacy' : undefined;
       color ??= cells[i]?.color;
     }
-    records.push({ row, cells: text, raw, formula, color, group: statusCol === undefined ? '' : statusGroup(text[statusCol], color) });
+    records.push({ row, cells: text, locks, color, group: statusCol === undefined ? '' : statusGroup(text[statusCol], color) });
   }
-  return { sheet: sheet.name, headerRow, columns, records };
+  return { sheet: sheet.name, headerRow, columns, records, totals };
 }
 /** Picks the sheet that looks most like a register of files. */
 export function mainSheet(tables: Table[]): number {

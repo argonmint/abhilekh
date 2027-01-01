@@ -8,15 +8,21 @@ audit, sheet cross-check and a sticker studio. Developed by Abhishek Shah.
     npm start          # run the app
     npm test           # engine tests
     npm run typecheck
-    npm run dist       # creates release/Abhilekh-1.1.0-portable.exe
+    npm run dist       # creates release/Abhilekh-1.2.0-portable.exe
 
 ## Using it
 1. Open a workbook (button, Ctrl+O, or drag it onto the window). .xlsx, .xlsm, .csv, .tsv.
 2. The app finds the header row and guesses each column. Fix wrong guesses under **Settings → Column mapping**.
 3. **Ctrl+K** finds any record (arrow keys and Enter pick one). In tables, arrows move and Enter opens. In the
    record panel, Ctrl+S saves. Searching tolerates spelling (Poudel/Paudel), typos and Nepali/English script.
-4. **Stickers**: pick records, a preset (number only, number + cabinet, …), paper size, then Print or Save PDF.
-   Print at "Actual size" and test on plain paper first.
+4. **Stickers** has two kinds:
+   - **File sheet (half A4):** cover sheet with File.No, ID No., Name, Post, Subject, Office, स्थायी मिति, राजीनामा मिति and
+     study leave dates. Two per A4 page (cut across the middle) or one per A5 page. **Every file** prints the details
+     each entry has; **Complete only** needs name, office, post and all four dates, and lists what was left out.
+   - **Labels:** small labels (number only, number + cabinet, …) on label sheets or a label printer.
+   Print at "Actual size" and test one page on plain paper first.
+5. **Ctrl+B** minimises the side panel. In Records, tick rows to print or export only those.
+6. A workbook can be dropped onto the program icon, or opened with "Open with".
 
 ## How your file is protected
 - Nothing is written without a confirmation showing old and new values.
@@ -44,5 +50,6 @@ audit, sheet cross-check and a sticker studio. Developed by Abhishek Shah.
     test/           engine tests
 
 Common changes: new header spellings → `RULES` in `core/detect.ts`; new status words → `STATUS` in
-`core/analyze.ts`; new paper size → `LAYOUTS` in `renderer/views/stickers.tsx`; new translation →
+`core/analyze.ts`; new paper size → `LAYOUTS` in `renderer/views/stickers.tsx`; file sheet fields →
+`SHEET_FIELDS` in `core/filesheet.ts`, layout → `renderer/views/filesheet.tsx`; new translation →
 `renderer/i18n.ts` (Nepali currently covers the main menus and buttons).

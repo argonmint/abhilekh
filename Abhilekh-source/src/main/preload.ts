@@ -18,5 +18,7 @@ contextBridge.exposeInMainWorld('api', {
   show: (p: string) => call('show', p),
   exportCsv: (name: string, csv: string) => call('export-csv', name, csv),
   pdf: (name: string) => call('pdf', name),
-  print: () => call('print'),
+  print: (paper?: object) => call('print', paper),
+  launchFile: () => call('launch-file'),
+  onFileWaiting: (run: () => void) => { ipcRenderer.on('file-waiting', () => run()); },
 });

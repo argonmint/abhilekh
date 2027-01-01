@@ -128,3 +128,16 @@ test('save keeps a backup, undo works in steps and never erases outside edits', 
   assert.ok((await fs.readdir(path.join(dir, 'Abhilekh Backups'))).includes('book.old.xlsx'));
   await fs.rm(dir, { recursive: true });
 });
+
+test('file sheet prints only real details and can require a complete entry', async () => {
+  const { sheetData, missing, detail } = await import('../src/core/filesheet');
+  assert.equal(detail(' NA '), ''); assert.equal(detail('—'), ''); assert.equal(detail('S- FP'), 'S- FP');
+  const roles = ['fileNo', 'name', 'office', 'post', 'permanentDate', 'resignDate', 'fromDate', 'toDate'] as const;
+  const table = { sheet: 's', headerRow: 1, totals: [], records: [], columns: roles.map((role, index) => ({ index, role, header: role, kind: 'text' as const, confidence: 1 })) };
+  const rec = (cells: string[]) => ({ row: 2, cells, locks: [], group: '' });
+  const full = sheetData(table, rec(['1', 'A', 'B', 'C', '2060-01-01', '2064-01-01', '2062-01-01', '2063-01-01']));
+  assert.deepEqual(missing(full), []);
+  const partial = sheetData(table, rec(['2', 'A', 'B', 'C', '2060-01-01', 'NA', '', '2063-01-01']));
+  assert.deepEqual(missing(partial), ['resignDate', 'fromDate']);
+  assert.equal('resignDate' in partial, false);
+});

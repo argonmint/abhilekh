@@ -1,5 +1,5 @@
 import { app, BrowserWindow, dialog, ipcMain, net, protocol, session, shell, Menu } from 'electron';
-import { promises as fs } from 'node:fs';
+import { existsSync, promises as fs } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { readWorkbook, saveWorkbook, undoSave } from './files';
@@ -41,6 +41,10 @@ const openKnown = (p: string) => {
   return open(p);
 };
 
+/** A workbook dropped on the program icon, or chosen through "Open with". */
+const fileArg = (argv: string[]) => argv.slice(1).find(a => /\.(xlsx|xlsm|csv|tsv)$/i.test(a) && existsSync(a));
+let pending: string | undefined = fileArg(process.argv);
+
 function createWindow() {
   const win = new BrowserWindow({
     width: 1360, height: 860, minWidth: 980, minHeight: 620, show: false, title: 'Abhilekh', backgroundColor: '#ffffff',
@@ -55,7 +59,15 @@ function createWindow() {
 
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
-  app.on('second-instance', () => { const w = BrowserWindow.getAllWindows()[0]; if (w) { if (w.isMinimized()) w.restore(); w.focus(); } });
+  app.on('second-instance', (_e, argv) => {
+    const w = BrowserWindow.getAllWindows()[0];
+    if (!w) return;
+    if (w.isMinimized()) w.restore();
+    w.focus();
+    if ((pending = fileArg(argv))) w.webContents.send('file-waiting');
+  });
+  // Groups the taskbar button and notifications under the app's own name on Windows.
+  app.setAppUserModelId('np.edu.tu.abhilekh');
   app.whenReady().then(async () => {
     Menu.setApplicationMenu(null);
     // Offline by design: no dictionary downloads and no web requests of any kind.
@@ -99,7 +111,12 @@ else {
         return { ok: true, value: r.canceled ? null : r.filePath };
       } catch (err) { return { ok: false, error: (err as Error).message }; }
     });
-    ipcMain.handle('print', e => new Promise(res => e.sender.print({ printBackground: true }, (ok, reason) => res({ ok: ok || /cancel/i.test(reason), error: reason }))));
+    ipcMain.handle('print', (e, paper?: Partial<Electron.WebContentsPrintOptions>) => new Promise(res => {
+      // Only the paper settings are taken from the page.
+      const { pageSize, landscape, margins } = paper ?? {};
+      e.sender.print({ printBackground: true, ...(pageSize && { pageSize }), ...(landscape !== undefined && { landscape }), ...(margins && { margins }) }, (ok, reason) => res({ ok: ok || /cancel/i.test(reason), error: reason }));
+    }));
+    handle('launch-file', () => { const file = pending; pending = undefined; return file ? open(file) : null; });
     createWindow();
   });
   app.on('window-all-closed', () => app.quit());

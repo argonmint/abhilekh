@@ -10,25 +10,11 @@ import type { Actions, Model } from '../ctx';
 import { api } from '../api';
 import { t } from '../i18n';
 
-const need = (what: string) => <section class="page"><p class="empty">No {what} column was detected. Set it under Settings → Column mapping.</p></section>;
+export const need = (what: string) => <section class="page"><p class="empty">No {what} column was detected. Set it under Settings → Column mapping.</p></section>;
 
-function printList(m: Model, a: Actions, title: string, rows: Rec[], roles: Role[], mode: 'print' | 'pdf') {
+export function printList(m: Model, a: Actions, title: string, rows: Rec[], roles: Role[], mode: 'print' | 'pdf') {
   const cols = roles.filter(r => colOf(m.main, r) !== undefined).map(r => m.main.columns.find(c => c.role === r)!);
-  printDocument(<ListDocument title={title} head={cols.map(c => c.header)} rows={rows.map(r => cols.map(c => r.cells[c.index]))} />, A4, mode, `${title}.pdf`).catch(e => a.toast(e.message, true));
-}
-export function Cabinets({ m, a }: { m: Model; a: Actions }) {
-  const [sel, setSel] = useState(m.stats.byCabinet[0]?.[0] ?? '');
-  if (colOf(m.main, 'cabinet') === undefined) return need('cabinet');
-  const rows = m.main.records.filter(r => get(m.main, r, 'cabinet') === sel);
-  const INDEX: Role[] = ['fileNo', 'id', 'name', 'office', 'status'];
-  return <section class="page fill">
-    <div class="cab-grid">{m.stats.byCabinet.map(([c, n, due]) => <button class={c === sel ? 'cab-card on' : 'cab-card'} onClick={() => setSel(c)}><b>{c}</b><span>{n} {t('records')}</span>{due > 0 && <small>रु {money(due)} due</small>}</button>)}</div>
-    <div class="toolbar"><h3>{sel}</h3><span class="spacer" />
-      <button onClick={() => printList(m, a, `Cabinet index – ${sel}`, rows, INDEX, 'print')}>{t('Print index')}</button>
-      <button onClick={() => printList(m, a, `Cabinet index – ${sel}`, rows, INDEX, 'pdf')}>{t('Save PDF')}</button>
-      <button class="primary" onClick={() => a.stickers(rows.map(r => r.row))}><Icon name="stickers" />{t('Print stickers')}</button></div>
-    <VirtualTable rows={rows} cols={INDEX.filter(r => colOf(m.main, r) !== undefined).map(role => ({ key: role, title: m.main.columns.find(c => c.role === role)!.header, width: role === 'name' ? 300 : 140, get: (r: Rec) => get(m.main, r, role) }))} onRow={r => a.openRecord(m.main, r)} />
-  </section>;
+  printDocument(<ListDocument title={title} head={cols.map(c => c.header)} rows={rows.map(r => cols.map(c => r.cells[c.index]))} />, A4, mode, `${title}.pdf`, undefined, { pageSize: 'A4', landscape: true }).catch(e => a.toast(e.message, true));
 }
 export function FollowUp({ m, a }: { m: Model; a: Actions }) {
   if (colOf(m.main, 'remaining') === undefined) return need('“remaining amount”');

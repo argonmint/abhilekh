@@ -4,7 +4,7 @@ import type { Rec, Table } from '../../core/types';
 import { amount, colOf, get } from '../../core/analyze';
 import { search } from '../../core/search';
 import { money } from '../../core/nepali';
-import { A4, ListDocument, Modal, VirtualTable, highlight, printDocument, toCsv, useDebounced, type Col } from '../ui';
+import { A4, ListDocument, Modal, PageHead, VirtualTable, highlight, printDocument, toCsv, useDebounced, type Col } from '../ui';
 import { Icon } from '../icons';
 import type { Actions, Filter, Model } from '../ctx';
 import { api } from '../api';
@@ -34,6 +34,7 @@ export function Records({ m, a, filter }: { m: Model; a: Actions; filter: Filter
     addEventListener('mousedown', away); addEventListener('keydown', away);
     return () => { removeEventListener('mousedown', away); removeEventListener('keydown', away); };
   }, [picking]);
+  const [picked, setPicked] = useState(() => new Set<number>());
   const T = m.main, q = useDebounced(query, m.main.records.length > 3000 ? 120 : 0);
   const found = useMemo(() => {
     const set = only && new Set(only);
@@ -42,24 +43,31 @@ export function Records({ m, a, filter }: { m: Model; a: Actions; filter: Filter
   const counts = useMemo(() => found.reduce((n, r) => (r.group ? n.set(r.group, (n.get(r.group) ?? 0) + 1) : n), new Map<string, number>()), [found]);
   const rows = useMemo(() => (status ? found.filter(r => r.group === status) : found), [found, status]);
   const all = useMemo(() => columns(T), [T]), cols = useMemo(() => all.filter(c => !hidden.includes(Number(c.key))), [all, hidden]);
-  const head = cols.map(c => c.title), body = () => rows.map(r => cols.map(c => c.get(r)));
+  // Actions apply to the ticked rows, or to everything listed when nothing is ticked.
+  const targets = () => (picked.size ? T.records.filter(r => picked.has(r.row)) : rows);
+  const head = cols.map(c => c.title), body = () => targets().map(r => cols.map(c => c.get(r)));
+  const exportCsv = () => api.exportCsv('records.csv', toCsv(head, body())).then(p => p && a.toast('CSV saved'), e => a.toast(e.message, true));
+  const print = () => printDocument(<ListDocument title={m.file.name} head={head.slice(0, 7)} rows={body().map(r => r.slice(0, 7))} />, A4, 'print', 'records.pdf', undefined, { pageSize: 'A4', landscape: true }).catch(e => a.toast(e.message, true));
   const due = useMemo(() => rows.reduce((n, r) => n + amount(T, r, 'remaining'), 0), [rows]);
   const top = q.trim() && rows[0];
   const toggle = (i: number) => { const next = hidden.includes(i) ? hidden.filter(x => x !== i) : [...hidden, i]; setHidden(next); a.remember({ hidden: next }); };
   const clear = () => { setQuery(''); setStatus(''); setCabinet(''); setOnly(undefined); };
   return <section class="page fill">
+    <PageHead title={t('Records')} sub={`${rows.length} of ${T.records.length} shown${due > 0 ? `, रु ${money(due)} still to pay` : ''}`}>
+      <button class="primary" onClick={() => a.openRecord(T, null)}><Icon name="plus" />{t('Add record')}</button>
+    </PageHead>
     <div class="toolbar">
       <div class="searchbox"><Icon name="search" /><input autofocus value={query} placeholder={t('Search name, ID, file no, campus…')} onInput={e => setQuery(e.currentTarget.value)}
         onKeyDown={e => { if (e.key === 'Escape') setQuery(''); if (e.key === 'Enter' && rows[0]) a.openRecord(T, rows[0]); }} /></div>
       {colOf(T, 'cabinet') !== undefined && <select value={cabinet} onChange={e => setCabinet(e.currentTarget.value)}><option value="">{t('All cabinets')}</option>{m.stats.byCabinet.map(([c]) => <option value={c} selected={c === cabinet}>{c}</option>)}</select>}
       {(query || status || cabinet || only) && <button onClick={clear}>{t('Clear filters')}</button>}
       <span class="spacer" />
-      <button class="primary" onClick={() => a.openRecord(T, null)}><Icon name="plus" />{t('Add record')}</button>
-      <button onClick={() => a.stickers(rows.map(r => r.row))} disabled={!rows.length}><Icon name="stickers" />{t('Stickers')}</button>
+      <button onClick={() => a.stickers(targets().map(r => r.row), 'sheet')} disabled={!rows.length}><Icon name="sheet" />File sheets</button>
+      <button onClick={() => a.stickers(targets().map(r => r.row), 'label')} disabled={!rows.length}><Icon name="stickers" />Labels</button>
       <div class="menu" ref={menu}><button title={t('Columns')} onClick={() => setPicking(!picking)}><Icon name="columns" /></button>
         {picking && <div class="menu-list">{all.map(c => <label class="check"><input type="checkbox" checked={!hidden.includes(Number(c.key))} onChange={() => toggle(Number(c.key))} />{c.title}</label>)}</div>}</div>
-      <button title={t('Export CSV')} onClick={() => api.exportCsv('records.csv', toCsv(head, body())).then(p => p && a.toast('CSV saved'), e => a.toast(e.message, true))}><Icon name="download" /></button>
-      <button title={t('Print')} onClick={() => printDocument(<ListDocument title={m.file.name} head={head.slice(0, 7)} rows={body().map(r => r.slice(0, 7))} />, A4, 'print', 'records.pdf').catch(e => a.toast(e.message, true))}><Icon name="print" /></button>
+      <button title={t('Export CSV')} onClick={exportCsv}><Icon name="download" /></button>
+      <button title={t('Print')} onClick={print}><Icon name="print" /></button>
     </div>
     {counts.size > 0 && <div class="chips">
       <button class={status ? 'chip' : 'chip on'} onClick={() => setStatus('')}>{t('All status')} <b>{found.length}</b></button>
@@ -67,8 +75,8 @@ export function Records({ m, a, filter }: { m: Model; a: Actions; filter: Filter
       {only && <button class="chip on" onClick={() => setOnly(undefined)}>{only.length} {t('selected')} ✕</button>}</div>}
     {top && get(T, top, 'cabinet') && <div class="answer" onClick={() => a.openRecord(T, top)}>
       {get(T, top, 'fileNo') && <b>File {get(T, top, 'fileNo')}</b>} → <b class="cab">{get(T, top, 'cabinet')}</b> <span>{get(T, top, 'name')}</span></div>}
-    <div class="count">{rows.length} {t('records')}{due > 0 && <span> · {t('Remaining to pay')}: रु {money(due)}</span>}</div>
-    <VirtualTable rows={rows} cols={cols} query={q} onRow={r => a.openRecord(T, r)} />
+    {picked.size > 0 && <div class="selection"><b>{picked.size} ticked</b><span>Buttons above now apply to these files only.</span><span class="spacer" /><button onClick={() => setPicked(new Set())}>Untick all</button></div>}
+    <VirtualTable rows={rows} cols={cols} query={q} onRow={r => a.openRecord(T, r)} pick={{ id: r => r.row, picked, set: setPicked }} />
   </section>;
 }
 export function RecordEditor({ table, rec, prefill, a, onClose }: { table: Table; rec: Rec | null; prefill?: Record<number, string>; a: Actions; onClose: () => void }) {
@@ -95,7 +103,8 @@ export function RecordEditor({ table, rec, prefill, a, onClose }: { table: Table
       <button type="submit" hidden />
     </form>
     {leaving && <div class="warn">{t('You have unsaved changes.')} <button onClick={onClose}>{t('Discard')}</button><button onClick={() => setLeaving(false)}>{t('Keep editing')}</button></div>}
-    <footer>{rec && <button onClick={() => { a.stickers([rec.row]); onClose(); }}><Icon name="stickers" />{t('Stickers')}</button>}
+    <footer>{rec && <button onClick={() => { a.stickers([rec.row], 'sheet'); onClose(); }}><Icon name="sheet" />File sheet</button>}
+      {rec && <button onClick={() => { a.stickers([rec.row], 'label'); onClose(); }}><Icon name="stickers" />Label</button>}
       <button title="Copy details" onClick={copy}><Icon name="copy" /></button><span class="spacer" />
       <button onClick={close}>{t('Cancel')}</button><button class="primary" disabled={!changed.length} onClick={submit}>{t('Save')}{changed.length > 0 && ` (${changed.length})`}</button></footer>
   </Modal>;
